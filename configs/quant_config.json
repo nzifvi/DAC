@@ -1,0 +1,17 @@
+{
+  "seed": 0,
+  "train": {
+    "epochs": 20,
+    "batchSize": 128,
+    "learningRate": 0.001,
+    "validationSplit": 0.1
+  },
+  "quant": {
+    "calibSize": 200,
+    "maxDrop": 0.01
+  },
+  "paths": {
+    "results": "results",
+    "model": "results/miniDAC_int8.tflite"
+  }
+}

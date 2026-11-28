@@ -4,15 +4,22 @@ os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
 import numpy as np
 import tensorflow as tf
 import tf_keras as tf_k
+import json
+
 from DAC import InvertedResidualBlock
-from Auxiliaries.log import logRun
-from Auxiliaries.plots import loadRuns, plotRuns
+from auxiliaries.log import logRun
+from auxiliaries.plots import loadRuns, plotRuns
+from auxiliaries.quantiser import quantise_input
 from ai_edge_litert.interpreter import Interpreter
 from pathlib import Path
-tf_k.utils.set_random_seed(0)
+
+with open("configs/quant_config.json") as f:
+    cfg = json.load(f)
+
+tf_k.utils.set_random_seed(cfg["seed"])
 tf.config.experimental.enable_op_determinism()
 
-RESULTS = Path("results")
+RESULTS = Path(cfg["paths"]["results"])
 RESULTS.mkdir(parents=True, exist_ok=True)
 
 ## Toy Dataset : FashionMNIST because I like cloths.
@@ -51,18 +58,17 @@ model = tf_k.Model(x, out, name="miniDAC")
 if __name__ == "__main__":
     # 1. train + float baseline
     model.compile(
-        optimizer=tf_k.optimizers.Adam(1e-3),
+        optimizer=tf_k.optimizers.Adam(cfg["train"]["learningRate"]),
         loss=tf_k.losses.SparseCategoricalCrossentropy(from_logits=True),
         metrics=["accuracy"]
     )
-    tb = tf_k.callbacks.TensorBoard(log_dir=str(RESULTS / "logs"))
-    history = model.fit(x_train, y_train, batch_size=128, epochs=20, validation_split=0.1)
+    history = model.fit(x_train, y_train, batch_size=cfg["train"]["batchSize"], epochs=cfg["train"]["epochs"], validation_split=cfg["train"]["validationSplit"])
     floatLoss, floatAcc = model.evaluate(x_test, y_test, verbose=0)
     print(f"float32 test accuracy: {floatAcc:.4f}")
 
     # 2. calibration indices
-    rng = np.random.default_rng(0)
-    calibIdx = rng.choice(len(x_train), size=200, replace=False)
+    rng = np.random.default_rng(cfg["seed"])
+    calibIdx = rng.choice(len(x_train), size=cfg["quant"]["calibSize"], replace=False)
 
     # 3. calibration data + convert to full int8
     converter = tf.lite.TFLiteConverter.from_keras_model(model)
@@ -72,7 +78,7 @@ if __name__ == "__main__":
     converter.inference_input_type  = tf.int8
     converter.inference_output_type = tf.int8
     tfliteInt8 = converter.convert()
-    (RESULTS / "miniDAC_int8.tflite").write_bytes(tfliteInt8)
+    Path(cfg["paths"]["model"]).write_bytes(tfliteInt8)
 
     tfliteFloat = tf.lite.TFLiteConverter.from_keras_model(model).convert()
     print(f"float32: {len(tfliteFloat)/1024:.1f} KB | int8: {len(tfliteInt8)/1024:.1f} KB")
@@ -86,7 +92,7 @@ if __name__ == "__main__":
 
     correct = 0
     for i in range(len(x_test)):
-        q = np.clip(np.round(x_test[i:i+1] / inScale + inZeroPoint), -128, 127).astype(np.int8)
+        q = quantise_input(x_test[i:i+1], inScale, inZeroPoint)
         interpreter.set_tensor(inputDetails["index"], q)
         interpreter.invoke()
         logits = interpreter.get_tensor(outputDetails["index"])
@@ -94,16 +100,16 @@ if __name__ == "__main__":
     int8Acc = correct / len(x_test)
 
     drop = floatAcc - int8Acc
-    print(f"int8 test accuracy: {int8Acc:.4f} | drop: {drop*100:.2f} pts | within 1%: {drop <= 0.01}")
+    print(f"int8 test accuracy: {int8Acc:.4f} | drop: {drop*100:.2f} pts | within 1%: {drop <= cfg["quant"]["maxDrop"]}")
 
     # 5. log the run
     logRun({
-        "config":  {"epochs": 3, "batch_size": 128, "calib_size": 200, "seed": 0},
+        "config":  cfg,
         "float32": {"test_accuracy": float(floatAcc), "test_loss": float(floatLoss),
                     "size_kb": len(tfliteFloat) / 1024},
         "int8":    {"test_accuracy": int8Acc, "size_kb": len(tfliteInt8) / 1024},
         "drop": float(drop),
-        "within_budget": bool(drop <= 0.01),
+        "within_budget": bool(drop <= cfg["quant"]["maxDrop"]),
         "history": {k: [float(v) for v in vals] for k, vals in history.history.items()},
     })
     print(f"saved {plotRuns(loadRuns()[-1:])}")

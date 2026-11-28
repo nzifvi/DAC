@@ -1,0 +1,50 @@
+import argparse
+from pathlib import Path
+import numpy as np
+import tf_keras as tf_k
+from ai_edge_litert.interpreter import Interpreter
+
+def cBytes(data : bytes, perLine : int=16) -> str:
+    """
+    Returns byte values in hex format such as 0x01, 0x2c, 0xff...
+
+    Parameters:
+        data (bytes) : long sequence of bytes
+        perLine(int) : each line size until the end of the length of the data
+
+    Returns :
+        str : hex bytes as C text, perLine values per line
+    """
+    lines = []
+    for i in range(0, len(data), perLine):
+        chunk = data[i:i + perLine]
+        lines.append("  " + ", ".join(f"0x{b:02x}" for b in chunk) + ",")
+    return "\n".join(lines)
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--model", default="results/miniDAC_int8.tflite")
+    ap.add_argument("--out", default="DACFirmware/esp_infer/main")
+    ap.add_argument("--n", type=int, default=20)
+    args = ap.parse_args()
+
+    ## Arguments for CLI instruction
+    # --model : selects the saved model, miniDAC is the default but can be changed 😜
+    # --out   : folder to write model_data.cc/.h into
+    # --n     : number of test images embedded onto the chip, 20 is the default
+
+    out = Path(args.out)
+    modelBytes = Path(args.model).read_bytes() # Raw Bytes, you beta
+
+    (out / "model_data.h").write_text(
+        "#pragma once\n"
+        "#include <cstdint>\n"
+        "extern const uint8_t g_model[];\n"
+        "extern const unsigned int g_model_len;\n"
+    )
+    (out / "model_data.cc").write_text(
+        '#include "model_data.h"\n'
+        f"alignas(16) const uint8_t g_model[] = {{\n{cBytes(modelBytes)}\n}};\n"
+        f"const unsigned int g_model_len = {len(modelBytes)};\n"
+    )

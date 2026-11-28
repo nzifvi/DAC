@@ -3,6 +3,7 @@ from pathlib import Path
 import numpy as np
 import tf_keras as tf_k
 from ai_edge_litert.interpreter import Interpreter
+from auxiliaries.quantiser import int8_predict
 
 def cBytes(data : bytes, perLine : int=16) -> str:
     """
@@ -48,3 +49,11 @@ if __name__ == "__main__":
         f"alignas(16) const uint8_t g_model[] = {{\n{cBytes(modelBytes)}\n}};\n"
         f"const unsigned int g_model_len = {len(modelBytes)};\n"
     )
+
+    # 3. test images (raw 0..255 pixels; the chip does /255 + quantise itself)
+    (_, _), (xTest, yTest) = tf_k.datasets.fashion_mnist.load_data()
+    imgs, labels = xTest[:args.n], yTest[:args.n]
+
+    # 4. laptop predictions with the SAME quantiser the chip copies
+    x = imgs.astype(np.float32)[..., None] / 255.0
+    preds = int8_predict(modelBytes, x).tolist()

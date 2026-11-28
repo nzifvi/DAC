@@ -9,7 +9,7 @@ import json
 from DAC import InvertedResidualBlock
 from auxiliaries.log import logRun
 from auxiliaries.plots import loadRuns, plotRuns
-from auxiliaries.quantiser import quantise_input
+from auxiliaries.quantiser import int8_predict
 from ai_edge_litert.interpreter import Interpreter
 from pathlib import Path
 
@@ -62,7 +62,14 @@ if __name__ == "__main__":
         loss=tf_k.losses.SparseCategoricalCrossentropy(from_logits=True),
         metrics=["accuracy"]
     )
-    history = model.fit(x_train, y_train, batch_size=cfg["train"]["batchSize"], epochs=cfg["train"]["epochs"], validation_split=cfg["train"]["validationSplit"])
+
+    history = model.fit(
+        x_train, y_train,
+        batch_size=cfg["train"]["batchSize"],
+        epochs=cfg["train"]["epochs"],
+        validation_split=cfg["train"]["validationSplit"]
+    )
+
     floatLoss, floatAcc = model.evaluate(x_test, y_test, verbose=0)
     print(f"float32 test accuracy: {floatAcc:.4f}")
 
@@ -84,20 +91,8 @@ if __name__ == "__main__":
     print(f"float32: {len(tfliteFloat)/1024:.1f} KB | int8: {len(tfliteInt8)/1024:.1f} KB")
 
     # 4. run the int8 model and measure accuracy
-    interpreter = Interpreter(model_content=tfliteInt8)
-    interpreter.allocate_tensors()
-    inputDetails  = interpreter.get_input_details()[0]
-    outputDetails = interpreter.get_output_details()[0]
-    inScale, inZeroPoint = inputDetails["quantization"]      # the converter's Δ and z for the input
-
-    correct = 0
-    for i in range(len(x_test)):
-        q = quantise_input(x_test[i:i+1], inScale, inZeroPoint)
-        interpreter.set_tensor(inputDetails["index"], q)
-        interpreter.invoke()
-        logits = interpreter.get_tensor(outputDetails["index"])
-        correct += int(np.argmax(logits) == y_test[i])
-    int8Acc = correct / len(x_test)
+    preds = int8_predict(tfliteInt8, x_test)
+    int8Acc = float(np.mean(preds == y_test))
 
     drop = floatAcc - int8Acc
     print(f"int8 test accuracy: {int8Acc:.4f} | drop: {drop*100:.2f} pts | within 1%: {drop <= cfg["quant"]["maxDrop"]}")

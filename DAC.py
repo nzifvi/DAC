@@ -182,7 +182,7 @@ class DAC(tf_keras.Model):
             )(z)
             z = tf_keras.layers.ReLU(
                 6.0,
-                name = f"classifierDense{i}"
+                name = f"classifierActivation{i}"
             )(z)
             z = tf_keras.layers.Dropout(
                 dropoutRate,

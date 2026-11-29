@@ -1,17 +1,20 @@
 import tensorflow
 import tf_keras
-import os
+import json
+import time
 
-from DAC                 import DAC 
-from auxiliaries.modelIO import MODELS_DIRECTORY, ModelDirectory, getTimestamp
+from DAC                       import DAC 
+from auxiliaries.modelIO       import MODELS_DIRECTORY, ModelDirectory, getTimestamp
+from auxiliaries.augmentors    import buildAugmentor
+from auxiliaries.preprocessors import buildPreprocessors, getValueRange
 
 _BUILD_SETTINGS = {"dropoutRate", "batchNormMomentum", "batchNormEpsilon"}
 _SEED           = 69
 tf_keras.utils.set_random_seed(_SEED)
 
 class Trainer:
-    def __init__(hyperparameterSettings:dict, classNames:list, dacSettings:dict, modelID:int = None, modelsDirectory = MODELS_DIRECTORY):
-        buildSettings = {key: hyperparameterSettings[key] for key in _BUILD_SETTINGS if key in hyperparameterSettings},
+    def __init__(self, hyperparameterSettings:dict, classNames:list, dacSettings:dict, modelID:int = None, modelsDirectory = MODELS_DIRECTORY):
+        buildSettings = {key: hyperparameterSettings[key] for key in _BUILD_SETTINGS if key in hyperparameterSettings}
         
         if modelID is None:
             self._directory = ModelDirectory.create(
@@ -44,7 +47,7 @@ class Trainer:
         self._inputShape             = tuple(dacSettings["inputShape"])
 
         self._model = DAC(
-            inputSHape        = self._inputShape,
+            inputShape        = self._inputShape,
             widthMultiplier   = self._dacSettings["widthMultiplier"],
             encoderSettings   = self._dacSettings["encoderSettings"],
             decoderSettings   = self._dacSettings["decoderSettings"],
@@ -78,8 +81,16 @@ class Trainer:
 
         self._epochs           = self._hyperparameterSettings["epochs"]
         self._batchSize        = self._hyperparameterSettings["batchSize"]
-        self._usePreprocessing = self._hyperparameterSettings["usePreprocessing"]
-        self._useAugmentation  = self._hyperparameterSettings["useAugmentation"]
+        
+        self._preprocess = buildPreprocessor(
+            steps      = buildSettings["preprocessingPipeline"],
+            inputShape = self._inputShape
+        )
+        self._augment    = buildAugmentor(
+            settings   = self._hyperparameterSettings["augmentationPipeline"],
+            seed       = _SEED,
+            valueRange = valueRange(buildSettings["preprocessingPipeline"])
+        )
 
         self._runID   = None
         self._logPath = None
@@ -109,47 +120,69 @@ class Trainer:
                     on_epoch_end   = lambda epoch, logs : self._log({
                         "event"   : "epoch",
                         "epoch"   : epoch + 1,
-                        "seconds" : round(time.perf_counter() - epochStart["time"], 2)
+                        "seconds" : round(time.perf_counter() - epochStart["time"], 2),
                         **{name : float(value) for name, value in logs.items()}
                     })
                 )
             )
 
-            startTIme = time.perf_counter()
-            history = self._model.fit(
-                self._prepData(
-                    *self._trainData,
-                    training = True
-                ),
-                validation_data = self._prepData(
-                    *self._valData,
-                    training = False
-                ),
-                epochs          = self._epochs,
-                callbacks       = callbacks,
-                verbose         = 2
+        startTIme = time.perf_counter()
+        history = self._model.fit(
+            self._prepData(
+                *self._trainData,
+                training = True
+            ),
+            validation_data = self._prepData(
+                *self._valData,
+                training = False
+            ),
+            epochs          = self._epochs,
+            callbacks       = callbacks,
+            verbose         = 2
+        )
+
+        testLoss, testAccuracy = self._model.evaluate(
+            self._prepData(
+                *self._testData,
+                training = False
+            ),
+            verbose = 0
+        )
+
+        if save:
+            self._save()
+
+        if log:
+            self._log({
+                "event"        : "end",
+                "testLoss"     : float(testLoss),
+                "testAcc"      : float(testAccuracy),
+                "totalSec"     : round(time.perf_counter() - startTime, 2),
+                "savedWeights" : save
+            })
+
+        return history
+
+    def _log(self, record:dict):
+        with open(self._logPath, "a") as f:
+            f.write(json.dumps({"timestamp" : getTimestamp(), **record}) + "\n")
+
+    def _save(self):
+        self._model.save_weights(self._directory.weights)
+        self._directory.markSaved(self._runID)
+
+    def _prepData(self, x, y, training:bool):
+        dataset = tensorflow.data.Dataset.from_tensor_slices((x, y))          # was Datxaset
+        if training:
+            dataset = dataset.shuffle(                                         # was "dataset. dataset.shuffle"
+                len(x),
+                seed                     = _SEED,
+                reshuffle_each_iteration = True
             )
+        dataset = dataset.batch(self._batchSize)
+        dataset = dataset.map(self._preprocess, num_parallel_calls = tensorflow.data.AUTOTUNE)   # was AUTOTONE
+        if training and self._augment is not None:                             # buildAugmentor returns None for {}
+            dataset = dataset.map(self._augment, num_parallel_calls = tensorflow.data.AUTOTUNE)
+        return dataset.prefetch(tensorflow.data.AUTOTUNE)
 
-            testLoss, testAccuracy = self._model.evaluate(
-                self._prepData(
-                    *self._testData,
-                    training = False
-                ),
-                verbose = 0
-            )
 
-            if save:
-                self._save()
-
-            if log:
-                self._log({
-                    "event"        : "end",
-                    "testLoss"     : float(testLoss),
-                    "testAcc"      : float(testAccuracy),
-                    "totalSec"     : round(time.perf_counter() - startTime, 2),
-                    "savedWeights" : save
-                })
-
-            return history
-
-            

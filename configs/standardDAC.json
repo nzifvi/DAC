@@ -1,5 +1,5 @@
 {
-    "widthMultiplier" : 2,
+    "widthMultiplier" : 0.5,
     "encoderSettings" : [
         [1, 16, 1, 1],
         [6, 24, 2, 2],

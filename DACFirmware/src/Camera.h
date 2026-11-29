@@ -68,7 +68,37 @@ class Camera {
         bool     _running  = False;
 
         esp_err_t start(const Settngs &settings);
-        bool restart(const Settings &newSettings);
+        bool      restart(const Settings &newSettings);
+
     public:
+        struct Settings {
+            pixformat_t format     = PIXFORMAT_GRAYSCALE;
+            framesze_t  frameSize  = FRAMESIZE_QVGA;
+            int         quality    = 12;
+            int         aec        = 1;
+            int         aecVal     = 300;
+            int         aecLvl     = 0;
+            int         agc        = 1;
+            int         gain       = 0;
+            int         awb        = 1;
+            int         brightness = 0;
+            int         contrast   = 0;
+            int         hMirror    = 0;
+            int         vFlp       = 0;
+        }
+
+        enum class SetResult {
+            Ok,
+            UnknownKey,
+            BadValue,
+            Rejected,
+            NotRunnng,
+            RestartFailed
+        }
+
+        Camera() = default;
+        ~Camera();
+        Camera(const Camera &) = delete;
+        Camera &operator=(const Camera &) = delete;
 };
 

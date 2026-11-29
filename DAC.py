@@ -100,7 +100,7 @@ class InvertedResidualBlock:
             return out
 
 class DAC(tf_keras.Model):
-    def __init__(self, fieldChannels:int, inputShape:tuple, widthMultiplier:float, encoderSettings:list, decoderSettings, stemChannels:int):
+    def __init__(self, fieldChannels:int, inputShape:tuple, widthMultiplier:float, encoderSettings:list, decoderSettings, stemChannels:int, mlpSettings:list, dropoutRate:float, classAmount:int):
         def width(channels):
             return makeDivisible(
                 value   = channels * widthMultiplier,
@@ -175,19 +175,35 @@ class DAC(tf_keras.Model):
                     )([z, skip])
                 index += 1
 
-        field = tf_keras.layers.Conv2D(
-            fieldChannels,
-            kernel_size = 1,
-            name        = "displacementFieldConv2D"
+        z = tf_keras.layers.Flatten(
+            name = "classifierFlatten"
         )(z)
-        field = tf_keras.layers.Activation(
-            "tanh",
-            name = "displacementField"
-        )(field)
+        for i, units in enumerate(mlpSettings):
+            z = tf_keras.layers.Dense(
+                units,
+                name = f"classifierDense{i}"
+            )(z)
+            z = tf_keras.layers.ReLU(
+                6.0,
+                name = f"classifierDense{i}"
+            )(z)
+            z = tf_keras.layers.Dropout(
+                dropoutRate,
+                name = f"classifierDropout{i}"
+            )(z)
+        
+        logits = tf_keras.layers.Dense(
+            classAmount,
+            name = "logitsDense"
+        )(z)
+        predictedClasses = tf_keras.layers.Activation(
+            "sigmoid",
+            name = "predictedClasses"
+        )(logits)
 
         super().__init__(
             inputs  = x,
-            outputs = field,
+            outputs = predictedClasses,
             name    = "DAC"
         )
 

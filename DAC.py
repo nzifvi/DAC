@@ -6,11 +6,8 @@ os.environ.setdefault(
 
 import tf_keras
 
-_BN_MOMENTUM = 0.9
-_BN_EPSILON  = 1e-5
-
 class InvertedResidualBlock:
-    def __init__(self, inputChannels:int, outputChannels:int, expansionFactor:int, stride:int, transposed:bool, name:str):
+    def __init__(self, inputChannels:int, outputChannels:int, batchNormMomentum:float, batchNormEpsilon:float, expansionFactor:int, stride:int, transposed:bool, name:str):
         hiddenChannels = inputChannels * expansionFactor
         self._useResidual = stride == 1 and inputChannels == outputChannels
 
@@ -24,8 +21,8 @@ class InvertedResidualBlock:
                     name        = f"{name}Expansion"
                 ),
                 tf_keras.layers.BatchNormalization(
-                    momentum = _BN_MOMENTUM,
-                    epsilon  = _BN_EPSILON,
+                    momentum = batchNormMomentum,
+                    epsilon  = batchNormEpsilon,
                     name     = f"{name}ExpansionBatchNorm"
                 ),
                 tf_keras.layers.ReLU(
@@ -100,7 +97,7 @@ class InvertedResidualBlock:
             return out
 
 class DAC(tf_keras.Model):
-    def __init__(self, fieldChannels:int, inputShape:tuple, widthMultiplier:float, encoderSettings:list, decoderSettings, stemChannels:int, mlpSettings:list, dropoutRate:float, classAmount:int):
+    def __init__(self, inputShape:tuple, widthMultiplier:float, encoderSettings:list, decoderSettings, stemChannels:int, mlpSettings:list, dropoutRate:float, classAmount:int, batchNormMomentum:float, batchNormEpsilon:float):
         def width(channels):
             return makeDivisible(
                 value   = channels * widthMultiplier,

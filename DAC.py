@@ -57,8 +57,8 @@ class InvertedResidualBlock:
             ])
         layers.extend([
             tf_keras.layers.BatchNormalization(
-                momentum = _BN_MOMENTUM,
-                epsilon  = _BN_EPSILON,
+                momentum = batchNormMomentum,
+                epsilon  = batchNormEpsilon,
                 name     = f"{name}DepthwiseBatchNorm"
             ),
             tf_keras.layers.ReLU(
@@ -75,8 +75,8 @@ class InvertedResidualBlock:
                 name        = f"{name}Projection"
             ),
             tf_keras.layers.BatchNormalization(
-                momentum = _BN_MOMENTUM,
-                epsilon  = _BN_EPSILON,
+                momentum = batchNormMomentum,
+                epsilon  = batchNormEpsilon,
                 name     = f"{name}ProjectionBatchNorm"
             )
         ])
@@ -118,8 +118,8 @@ class DAC(tf_keras.Model):
             name        = "stemConv2D"
         )(x)
         z = tf_keras.layers.BatchNormalization(
-            momentum = _BN_MOMENTUM,
-            epsilon  = _BN_EPSILON,
+            momentum = batchNormMomentum,
+            epsilon  = batchNormEpsilon,
             name     = "stemBatchNorm"
         )(z)
         z = tf_keras.layers.ReLU(
@@ -138,7 +138,9 @@ class DAC(tf_keras.Model):
                     expansionFactor = expansionFactor,
                     stride          = stride if i == 0 else 1,
                     name            = f"DACEncoderBlock{index}",
-                    transposed      = False
+                    transposed      = False,
+                    batchNormMomentum = batchNormMomentum,
+                    batchNormEpsilon  = batchNormEpsilon
                 )
                 z = block(z)
                 channels = width(outputChannels)
@@ -156,6 +158,8 @@ class DAC(tf_keras.Model):
                     stride          = 2 if upsample else 1,
                     transposed      = True,
                     name            = f"DACDecoderBlock{index}",
+                    batchNormMomentum = batchNormMomentum,
+                    batchNormEpsilon  = batchNormEpsilon
                 )
                 z = block(z)
                 channels = width(outputChannels)

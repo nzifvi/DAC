@@ -7,17 +7,18 @@ import time
 
 from auxiliaries.modelIO       import MODELS_DIRECTORY, ModelDirectory, getTimestamp
 from auxiliaries.augmentors    import buildAugmentor
-from auxiliaries.preprocessors import buildPreprocessors, getValueRange
+from auxiliaries.preprocessors import buildPreprocessor, getValueRange
 
-_BUILD_SETTINGS = {"dropoutRate", "batchNormMomentum", "batchNormEpsilon"}
 _SEED           = 69
 tf_keras.utils.set_random_seed(_SEED)
 
 class Trainer:
-    def __init__(self, hyperparameterSettings:dict, classNames:list = None, dacSettings:dict = None, modelID:int = None, modelsDirectory = MODELS_DIRECTORY):
-        buildSettings = {key: hyperparameterSettings[key] for key in _BUILD_SETTINGS if key in hyperparameterSettings}
-        
+    def __init__(self, hyperparameterSettings:dict, buildSettings:dict = None, classNames:list = None, dacSettings:dict = None, modelID:int = None, modelsDirectory = MODELS_DIRECTORY):
         if modelID is None:
+            if dacSettings is None or buildSettings is None or classNames is None:
+                raise ValueError(
+                    "! ERROR: a new model needs dacSettings, buildSettings and classNames"
+                )
             self._directory = ModelDirectory.create(
                 modelSettings = {
                     "dac"        : dacSettings,
@@ -32,11 +33,11 @@ class Trainer:
                 modelsDirectory = modelsDirectory
             )
             stored = self._directory.readSettings()
-            for key, value in buildSettings.items():
-                if value != stored["build"][key]:
+            for name, given, saved in [("dacSettings", dacSettings, stored["dac"]), ("buildSettings", buildSettings, stored["build"])]:
+                if given is not None and given != saved:
                     raise ValueError(
-                        f"! ERROR: model{modelID} was built with {key} as {stored['build'][key]}"
-                        f"    - CANNOT load a new build setting into an already created model. Please create a new model!"
+                        f"! ERROR: model{modelID} was built with different {name}"
+                        f"    - CANNOT load new {name} into an already created model. Please create a new model!"
                     )
             dacSettings   = stored["dac"]
             classNames    = stored["classNames"]
@@ -45,6 +46,7 @@ class Trainer:
         self._hyperparameterSettings = hyperparameterSettings
         self._dacSettings            = dacSettings
         self._classNames             = classNames
+        self._buildSettings          = buildSettings
         self._inputShape             = tuple(dacSettings["inputShape"])
 
         self._model = DAC(

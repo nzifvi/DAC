@@ -1,0 +1,5 @@
+dependencies:
+  idf: ">=5.0"
+  esp-tflite-micro:
+    git: https://github.com/espressif/esp-tflite-micro.git
+    version: master

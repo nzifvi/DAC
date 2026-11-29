@@ -57,3 +57,18 @@ if __name__ == "__main__":
     # 4. laptop predictions with the SAME quantiser the chip copies
     x = imgs.astype(np.float32)[..., None] / 255.0
     preds = int8_predict(modelBytes, x).tolist()
+
+    # 5. write images, labels and python's answers as C++ arrays
+    rows = ",\n".join("  {" + ", ".join(map(str, im.flatten())) + "}" for im in imgs)
+    (out / "test_data.h").write_text(
+        "#pragma once\n"
+        "#include <cstdint>\n"
+        f"constexpr int kNumTest = {args.n};\n"
+        f"static const uint8_t g_test_images[kNumTest][784] = {{\n{rows}\n}};\n"
+        f"static const uint8_t g_test_labels[kNumTest] = {{{', '.join(map(str, labels))}}};\n"
+        f"static const uint8_t g_python_preds[kNumTest] = {{{', '.join(map(str, preds))}}};\n"
+    )
+
+    print(f"model: {len(modelBytes)/1024:.1f} KB | {args.n} test images")
+    print("python preds:", preds)
+    print("labels:      ", labels.tolist())

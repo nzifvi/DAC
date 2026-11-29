@@ -1,9 +1,10 @@
+from DAC import DAC 
+
 import tensorflow
 import tf_keras
 import json
 import time
 
-from DAC                       import DAC 
 from auxiliaries.modelIO       import MODELS_DIRECTORY, ModelDirectory, getTimestamp
 from auxiliaries.augmentors    import buildAugmentor
 from auxiliaries.preprocessors import buildPreprocessors, getValueRange
@@ -13,7 +14,7 @@ _SEED           = 69
 tf_keras.utils.set_random_seed(_SEED)
 
 class Trainer:
-    def __init__(self, hyperparameterSettings:dict, classNames:list, dacSettings:dict, modelID:int = None, modelsDirectory = MODELS_DIRECTORY):
+    def __init__(self, hyperparameterSettings:dict, classNames:list = None, dacSettings:dict = None, modelID:int = None, modelsDirectory = MODELS_DIRECTORY):
         buildSettings = {key: hyperparameterSettings[key] for key in _BUILD_SETTINGS if key in hyperparameterSettings}
         
         if modelID is None:
@@ -54,7 +55,7 @@ class Trainer:
             mlpSettings       = self._dacSettings["mlpSettings"],
             stemChannels      = self._dacSettings["stemChannels"],
             classAmount       = len(self._classNames),
-            dropoutRate       = self._hyperparameterSettings["dropoutRate"],
+            dropoutRate       = self._buildSettings["dropoutRate"],
             batchNormMomentum = buildSettings["batchNormMomentum"],
             batchNormEpsilon  = buildSettings["batchNormEpsilon"]
         )
@@ -89,7 +90,7 @@ class Trainer:
         self._augment    = buildAugmentor(
             settings   = self._hyperparameterSettings["augmentationPipeline"],
             seed       = _SEED,
-            valueRange = valueRange(buildSettings["preprocessingPipeline"])
+            valueRange = getValueRange(buildSettings["preprocessingPipeline"])
         )
 
         self._runID   = None
@@ -126,7 +127,7 @@ class Trainer:
                 )
             )
 
-        startTIme = time.perf_counter()
+        startTime = time.perf_counter()
         history = self._model.fit(
             self._prepData(
                 *self._trainData,

@@ -1,0 +1,10 @@
+{
+    "epochs" : 20,
+    "batchSize" : 128,
+    "learningRate" : 0.0001,
+    "validationFraction" : 0.1,
+    "augmentationPipeline" : {
+        "flip"        : "horizontal",
+        "translation" : 0.1
+    }
+}

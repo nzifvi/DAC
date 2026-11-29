@@ -1,0 +1,8 @@
+{
+    "dropoutRate" : 0.05,
+    "batchNormMomentum" : 0.99,
+    "batchNormEpsilon"  : 0.001,
+    "preprocessingPipeline" : [
+        "normalise"
+    ]
+}

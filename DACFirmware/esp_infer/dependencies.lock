@@ -1,0 +1,33 @@
+dependencies:
+  esp-tflite-micro:
+    component_hash: 45d91af97703c1abd68ff9d03cc84f3c7edd11373a2258ff8a60d5d115ad000a
+    dependencies:
+    - name: idf
+      version: '>=5.1'
+    - name: espressif/esp-nn
+      version: '>=1.4.2'
+    source:
+      git: https://github.com/espressif/esp-tflite-micro.git
+      path: .
+      type: git
+    version: 3d0b4610fffffbf211d6042824d5d4c408266d93
+  espressif/esp-nn:
+    component_hash: 55d167047662a4dc5cc67981581d5e5a98bdca5be80253921dbc526130ff5317
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.1'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.5.0
+  idf:
+    source:
+      type: idf
+    version: 5.4.0
+direct_dependencies:
+- esp-tflite-micro
+- idf
+manifest_hash: 10a9f81dfdb343721c083c42a7167f462633a9271f247e771fdc0a632a16de93
+target: esp32
+version: 2.0.0

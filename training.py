@@ -39,6 +39,7 @@ class Trainer:
                         f"! ERROR: model{modelID} was built with different {name}"
                         f"    - CANNOT load new {name} into an already created model. Please create a new model!"
                     )
+                    
             dacSettings   = stored["dac"]
             classNames    = stored["classNames"]
             buildSettings = stored["build"]

@@ -1,7 +1,7 @@
 {
   "seed": 0,
   "train": {
-    "epochs": 20,
+    "epochs": 5,
     "batchSize": 128,
     "learningRate": 0.001,
     "validationSplit": 0.1
@@ -10,8 +10,18 @@
     "calibSize": 200,
     "maxDrop": 0.01
   },
+  "prune": {
+    "alpha": 0.95,
+      "fineTuneEpochs": 2
+  },
   "paths": {
     "results": "results",
-    "model": "results/miniDAC_int8.tflite"
+    "model": "results/miniDAC-C_int8.tflite",
+    "dacConfig": "configs/dacConfigs/DAC-C.json",
+    "baselineWeights" : "results/DAC-C_baseline.weights.h5",
+    "hyperparameters": "configs/hyperparameterValues.json"
+  },
+  "experiment": {
+    "seeds": [0, 1, 2]
   }
 }

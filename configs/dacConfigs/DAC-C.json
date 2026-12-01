@@ -1,7 +1,7 @@
 {
     "inputShape" : [32, 32, 1],
     "widthMultiplier" : 0.5,
-    "stemCHannels" : 32,
+    "stemChannels" : 32,
     "encoderSettings" : [
         [1, 16, 1, 1],
         [6, 24, 2, 2],

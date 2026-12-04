@@ -39,6 +39,7 @@ class FrameRecorder:
         self.directory.mkdir(parents=True, exist_ok=True)
         self.label: int | None = None
         self.buffer: FrameBuffer | None = None
+        self._savePath: Path | None = None
         self._thread: threading.Thread | None = None
         self._stopEvent = threading.Event()
         self._error: Exception | None = None
@@ -51,12 +52,12 @@ class FrameRecorder:
     def running(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
-    def begin(self, label: int, overwrite: bool = False) -> None:
-        path = self._path(label)
+    def begin(self, label: int, overwrite: bool = False, path: str | Path | None = None) -> None:
+        path = self._path(label) if path is None else self._npzPath(path)
         if path.exists() and not overwrite:
             raise FileExistsError(f"{path} already exists")
         self._halt()
-        self.label, self.buffer, self._error = label, None, None
+        self.label, self.buffer, self._error, self._savePath = label, None, None, path
 
     def start(self, interval: float = 0.0, count: int | None = None) -> None:
         if self.label is None:
@@ -88,9 +89,10 @@ class FrameRecorder:
         self.stop()
         if self.buffer is None:
             raise RuntimeError("no frames recorded")
-        path = self._path(self.label)
+        path = self._savePath
+        path.parent.mkdir(parents=True, exist_ok=True)
         np.savez(path, frames=self.buffer.frames, timestampsUs=self.buffer.timestampsUs, label=self.label)
-        self.label, self.buffer = None, None
+        self.label, self.buffer, self._savePath = None, None, None
         return path
 
     def _run(self, interval: float, target: int | None) -> None:
@@ -123,3 +125,10 @@ class FrameRecorder:
 
     def _path(self, label: int) -> Path:
         return self.directory / f"label_{label:04d}.npz"
+
+    @staticmethod
+    def _npzPath(path: str | Path) -> Path:
+        # np.savez appends ".npz" to any name that lacks it, so normalise up front;
+        # otherwise the exists() check and the returned Path name a file that never gets written
+        path = Path(path)
+        return path if path.suffix == ".npz" else path.with_name(path.name + ".npz")

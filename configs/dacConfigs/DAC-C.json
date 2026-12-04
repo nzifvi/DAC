@@ -1,7 +1,7 @@
 {
-    "inputShape" : [32, 32, 1],
+    "inputShape" : [240, 320, 1],
     "widthMultiplier" : 0.5,
-    "stemCHannels" : 32,
+    "stemChannels" : 32,
     "encoderSettings" : [
         [1, 16, 1, 1],
         [6, 24, 2, 2],
@@ -12,5 +12,7 @@
         [6, 320, 1, 1]
     ],
     "decoderSettings" : [],
-    "mlpSettings" : [128]
+    "mlpSettings" : [128],
+    "regressionUsesClasses" : false,
+    "nonNegativeWeight" : false
 }

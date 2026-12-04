@@ -1,0 +1,81 @@
+{
+    "modelID": 0,
+    "created": "2026-12-04T18:45:56+00:00",
+    "dac": {
+        "inputShape": [
+            240,
+            320,
+            1
+        ],
+        "widthMultiplier": 0.5,
+        "stemChannels": 32,
+        "encoderSettings": [
+            [
+                1,
+                16,
+                1,
+                1
+            ],
+            [
+                6,
+                24,
+                2,
+                2
+            ],
+            [
+                6,
+                32,
+                3,
+                2
+            ],
+            [
+                6,
+                64,
+                4,
+                2
+            ],
+            [
+                6,
+                96,
+                3,
+                2
+            ],
+            [
+                6,
+                160,
+                3,
+                2
+            ],
+            [
+                6,
+                320,
+                1,
+                1
+            ]
+        ],
+        "decoderSettings": [],
+        "mlpSettings": [
+            128
+        ],
+        "regressionUsesClasses": false,
+        "nonNegativeWeight": false
+    },
+    "build": {
+        "dropoutRate": 0.05,
+        "batchNormMomentum": 0.99,
+        "batchNormEpsilon": 0.001,
+        "preprocessingPipeline": [
+            "normalise"
+        ]
+    },
+    "classNames": [
+        "none",
+        "t6",
+        "t1"
+    ],
+    "weightStatistics": {
+        "mean": 254.9069061279297,
+        "std": 5960.02001953125
+    },
+    "weightsFromRun": null
+}

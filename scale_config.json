@@ -1,0 +1,22 @@
+{
+  "camera": 0,
+  "width": 1280,
+  "height": 720,
+  "roi": [
+    256,
+    132,
+    459,
+    234
+  ],
+  "digits": 4,
+  "decimals": 1,
+  "slant": 0.0,
+  "gap": 0.2,
+  "polarity": "auto",
+  "thresholdOffset": 0,
+  "onFraction": 0.6,
+  "units": "g",
+  "method": "mnist",
+  "model": "mnist-12-7seg.onnx",
+  "minConfidence": 0.9
+}

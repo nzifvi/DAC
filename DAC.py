@@ -97,7 +97,7 @@ class InvertedResidualBlock:
             return out
 
 class DAC(tf_keras.Model):
-    def __init__(self, inputShape:tuple, widthMultiplier:float, encoderSettings:list, decoderSettings, stemChannels:int, mlpSettings:list, dropoutRate:float, classAmount:int, batchNormMomentum:float, batchNormEpsilon:float):
+    def __init__(self, inputShape:tuple, widthMultiplier:float, encoderSettings:list, decoderSettings, stemChannels:int, mlpSettings:list, dropoutRate:float, classAmount:int, batchNormMomentum:float, batchNormEpsilon:float, regressionUsesClasses:bool = False, nonNegativeWeight:bool = False):
         def width(channels):
             return makeDivisible(
                 value   = channels * widthMultiplier,
@@ -177,38 +177,73 @@ class DAC(tf_keras.Model):
                 index += 1
 
         z = tf_keras.layers.Flatten(
-            name = "classifierFlatten"
+            name = "sharedFlatten"
         )(z)
         for i, units in enumerate(mlpSettings):
             z = tf_keras.layers.Dense(
                 units,
-                name = f"classifierDense{i}"
+                name = f"sharedDense{i}"
             )(z)
             z = tf_keras.layers.ReLU(
                 6.0,
-                name = f"classifierActivation{i}"
+                name = f"sharedActivation{i}"
             )(z)
             z = tf_keras.layers.Dropout(
                 dropoutRate,
-                name = f"classifierDropout{i}"
+                name = f"sharedDropout{i}"
             )(z)
-        
+
         logits = tf_keras.layers.Dense(
             classAmount,
             name = "logitsDense"
         )(z)
         predictedClasses = tf_keras.layers.Activation(
-            "sigmoid",
+            "softmax",
             name = "predictedClasses"
         )(logits)
 
+        weight = tf_keras.layers.Dense(
+            1,
+            name = "weightDense"
+        )(z)
+        if regressionUsesClasses:
+            classCorrection = tf_keras.layers.Dense(
+                1,
+                use_bias = False,
+                name     = "weightClassDense"
+            )(predictedClasses)
+            weight = tf_keras.layers.Add(
+                name = "weightAdd"
+            )([weight, classCorrection])
+
+        predictedWeight = tf_keras.layers.Activation(
+            "relu" if nonNegativeWeight else "linear",
+            name = "predictedWeight"
+        )(weight)
+
         super().__init__(
             inputs  = x,
-            outputs = predictedClasses,
+            outputs = [predictedClasses, predictedWeight],
             name    = "DAC"
+        )
+
+    def compileMultiTask(self, optimizer, weightLossWeight:float = 1.0, huberDelta:float = 1.0):
+        self.compile(
+            optimizer    = optimizer,
+            loss         = {
+                "predictedClasses" : tf_keras.losses.SparseCategoricalCrossentropy(),
+                "predictedWeight"  : tf_keras.losses.Huber(delta = huberDelta)
+            },
+            loss_weights = {
+                "predictedClasses" : 1.0,
+                "predictedWeight"  : weightLossWeight
+            },
+            metrics      = {
+                "predictedClasses" : ["accuracy"],
+                "predictedWeight"  : [tf_keras.metrics.MeanAbsoluteError(name = "meanAbsoluteError")]
+            }
         )
 
 def makeDivisible(value:float, divisor:int) -> int:
     rounded = max(divisor, int(value + divisor / 2) // divisor * divisor)
     return rounded + divisor if rounded < 0.9 * value else rounded
-

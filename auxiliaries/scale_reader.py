@@ -1,4 +1,4 @@
-"""Read a scale's 7-segment display through a webcam, timestamping every reading on the host clock.
+"""Read a scale's 7-segment display through a webcam, timestamping every reading with its capture time on the host clock.
 
 Both methods start the same way: crop the display, deskew it (LCD digits are usually italic) and
 binarise it with Otsu's threshold. Then, per ScaleConfig.method:
@@ -9,8 +9,12 @@ binarise it with Otsu's threshold. Then, per ScaleConfig.method:
                 lit pattern up in PATTERNS (no model)
 calibrate_scale.py chooses the crop and settings and saves them.
 
-    with ScaleReader(ScaleConfig.load("scale_config.json")) as scale:
-        reading = scale.latest()                    # Reading(time, value, text, crop)
+    with ScaleCamera(ScaleConfig.load("scale_config.json")) as camera:   # raw images of the box only
+        snapshot = camera.latest()                  # Snapshot(time, image)
+        times, images = camera.history()
+
+    with ScaleReader(ScaleConfig.load("scale_config.json")) as scale:     # images, and the value read
+        reading = scale.latest()                    # Reading(time, image, value, text, crop)
         times, values, texts, crops = scale.history()
 """
 from __future__ import annotations
@@ -93,6 +97,11 @@ class ScaleConfig:
         region = cv2.copyMakeBorder(region, max(0, -y0), max(0, y1 - H), max(0, -x0), max(0, x1 - W),
                                     cv2.BORDER_REPLICATE)
         return cv2.cvtColor(region, cv2.COLOR_BGR2GRAY) if region.ndim == 3 else region
+
+    def box(self, frame: np.ndarray) -> np.ndarray:
+        """Exactly the ROI, pixels as the webcam delivered them: no margin, no greyscale, no processing."""
+        x, y, w, h = self.roi
+        return frame[y:y + h, x:x + w].copy()
 
 
 @dataclass
@@ -467,11 +476,16 @@ def _assemble(chars: list[str], decimals: int) -> tuple[str, float]:
 
 
 @dataclass
-class Reading:
-    time: float        # time.monotonic() just after the webcam returned the frame
-    value: float       # NaN if the display couldn't be read
-    text: str
-    crop: np.ndarray   # the display region as captured (grey, not deskewed)
+class Snapshot:
+    time: float        # when the webcam captured the frame, on time.monotonic()'s clock (see ScaleCamera.stamped)
+    image: np.ndarray  # the ROI exactly as the webcam delivered it (BGR, unprocessed)
+
+
+@dataclass
+class Reading(Snapshot):
+    value: float = math.nan          # NaN if the display couldn't be read
+    text: str = ""
+    crop: np.ndarray | None = None   # the display region plus margin, grey: what decoding starts from
 
 
 def openWebcam(index: int, width: int, height: int, warmup: float = 3.0) -> cv2.VideoCapture:
@@ -494,21 +508,31 @@ def openWebcam(index: int, width: int, height: int, warmup: float = 3.0) -> cv2.
     raise RuntimeError(f"webcam {index} opened but returned no frames within {warmup:.0f} s")
 
 
-class ScaleReader:
-    """Reads the scale on its own thread for as long as it's open, keeping every reading."""
+STAMP_MAX_AGE = 1.0  # s: a capture stamp older than this when read() returns isn't on time.monotonic()'s clock
+
+
+class ScaleCamera:
+    """Captures the scale through the webcam on its own thread for as long as it's open, keeping every
+    frame's ROI exactly as delivered, with its capture time. Nothing is decoded.
+
+    Frames are timed by the kernel's capture stamp where it can be used: V4L2 stamps each buffer as the
+    webcam's data arrives, and uvcvideo uses CLOCK_MONOTONIC, the clock behind time.monotonic() on Linux.
+    That leaves out the decoding and queueing that come before read() returns (tens of ms). With
+    another backend or clock, `stamped` is False and frames are timed when read() returns."""
 
     def __init__(self, config: ScaleConfig):
         if config.roi[2] <= 0 or config.roi[3] <= 0:
-            raise ValueError("scale config has no display region: run calibrate_scale.py first")
+            raise ValueError("scale config has no box: run calibrate_scale.py first")
         self.config = config
         self._cap: cv2.VideoCapture | None = None
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self._lock = threading.Lock()
-        self._readings: list[Reading] = []
+        self._snapshots: list[Snapshot] = []
         self.error: Exception | None = None
+        self.stamped = False
 
-    def __enter__(self) -> ScaleReader:
+    def __enter__(self):
         self._cap = openWebcam(self.config.camera, self.config.width, self.config.height)
         frameHeight = int(self._cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         frameWidth = int(self._cap.get(cv2.CAP_PROP_FRAME_WIDTH))
@@ -517,7 +541,8 @@ class ScaleReader:
             self._cap.release()
             raise ValueError(f"scale ROI {self.config.roi} lies outside the webcam's {frameWidth}x{frameHeight} "
                              "frame: rerun calibrate_scale.py")
-        self._thread = threading.Thread(target=self._run, name="scale reader", daemon=True)
+        self.stamped = self._captureStamp(time.monotonic()) is not None  # openWebcam has read a frame
+        self._thread = threading.Thread(target=self._run, name="scale camera", daemon=True)
         self._thread.start()
         return self
 
@@ -541,19 +566,47 @@ class ScaleReader:
                 time.sleep(0.01)
                 continue
             failures = 0
-            crop = self.config.crop(frame)
-            result = decode(crop, self.config)
+            stamp = self._captureStamp(now) if self.stamped else None
+            snapshot = self._snapshot(frame, now if stamp is None else stamp)
             with self._lock:
-                self._readings.append(Reading(now, result.value, result.text, crop))
+                self._snapshots.append(snapshot)
 
-    def latest(self) -> Reading | None:
+    def _snapshot(self, frame: np.ndarray, captured: float) -> Snapshot:
+        return Snapshot(captured, self.config.box(frame))
+
+    def _captureStamp(self, returned: float) -> float | None:
+        """The V4L2 buffer timestamp of the frame just read, in seconds, if it's on time.monotonic()'s
+        clock: no later than read() returning and not long before it. None otherwise."""
+        stamp = self._cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
+        return stamp if returned - STAMP_MAX_AGE <= stamp <= returned + 1e-3 else None
+
+    def latest(self) -> Snapshot | None:
         with self._lock:
-            return self._readings[-1] if self._readings else None
+            return self._snapshots[-1] if self._snapshots else None
+
+    def snapshots(self, since: float = -math.inf) -> list[Snapshot]:
+        """Every frame captured at or after `since` (time.monotonic()), in time order."""
+        with self._lock:
+            return sorted((s for s in self._snapshots if s.time >= since), key=lambda s: s.time)
+
+    def history(self, since: float = -math.inf) -> tuple[np.ndarray, list[np.ndarray]]:
+        """(times, images) of every frame captured at or after `since` (time.monotonic()), in time order."""
+        snapshots = self.snapshots(since)
+        return np.array([s.time for s in snapshots], dtype=np.float64), [s.image for s in snapshots]
+
+
+class ScaleReader(ScaleCamera):
+    """A ScaleCamera that also reads the display off every frame (needs the full calibration)."""
+
+    def _snapshot(self, frame: np.ndarray, captured: float) -> Reading:
+        crop = self.config.crop(frame)
+        result = decode(crop, self.config)
+        return Reading(captured, self.config.box(frame), result.value, result.text, crop)
 
     def history(self, since: float = -math.inf) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[np.ndarray]]:
-        """(times, values, texts, crops) of every reading taken at or after `since` (time.monotonic())."""
-        with self._lock:
-            readings = [r for r in self._readings if r.time >= since]
+        """(times, values, texts, crops) of every reading taken at or after `since` (time.monotonic()),
+        in time order."""
+        readings = self.snapshots(since)
         times = np.array([r.time for r in readings], dtype=np.float64)
         values = np.array([r.value for r in readings], dtype=np.float32)
         texts = np.array([r.text for r in readings], dtype=str)

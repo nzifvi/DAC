@@ -1,5 +1,6 @@
 from DAC import DAC 
 
+import numpy
 import tensorflow
 import tf_keras
 import json
@@ -13,7 +14,7 @@ _SEED           = 69
 tf_keras.utils.set_random_seed(_SEED)
 
 class Trainer:
-    def __init__(self, hyperparameterSettings:dict, buildSettings:dict = None, classNames:list = None, dacSettings:dict = None, modelID:int = None, modelsDirectory = MODELS_DIRECTORY):
+    def __init__(self, hyperparameterSettings:dict, trainDataset:tensorflow.data.Dataset, validationDataset:tensorflow.data.Dataset, testDataset:tensorflow.data.Dataset, buildSettings:dict = None, classNames:list = None, dacSettings:dict = None, modelID:int = None, modelsDirectory = MODELS_DIRECTORY):
         if modelID is None:
             if dacSettings is None or buildSettings is None or classNames is None:
                 raise ValueError(
@@ -21,9 +22,10 @@ class Trainer:
                 )
             self._directory = ModelDirectory.create(
                 modelSettings = {
-                    "dac"        : dacSettings,
-                    "build"      : buildSettings,
-                    "classNames" : classNames
+                    "dac"              : dacSettings,
+                    "build"            : buildSettings,
+                    "classNames"       : classNames,
+                    "weightStatistics" : getWeightStatistics(trainDataset)
                 },
                 modelsDirectory = modelsDirectory
             )
@@ -50,6 +52,14 @@ class Trainer:
         self._buildSettings          = buildSettings
         self._inputShape             = tuple(dacSettings["inputShape"])
 
+        weightStatistics = self._directory.readSettings()["weightStatistics"]
+        if dacSettings.get("nonNegativeWeight", False):
+            self._weightOffset = 0.0
+            self._weightScale  = (weightStatistics["mean"] ** 2 + weightStatistics["std"] ** 2) ** 0.5
+        else:
+            self._weightOffset = weightStatistics["mean"]
+            self._weightScale  = weightStatistics["std"]
+
         self._model = DAC(
             inputShape        = self._inputShape,
             widthMultiplier   = self._dacSettings["widthMultiplier"],
@@ -60,7 +70,9 @@ class Trainer:
             classAmount       = len(self._classNames),
             dropoutRate       = self._buildSettings["dropoutRate"],
             batchNormMomentum = buildSettings["batchNormMomentum"],
-            batchNormEpsilon  = buildSettings["batchNormEpsilon"]
+            batchNormEpsilon  = buildSettings["batchNormEpsilon"],
+            regressionUsesClasses = self._dacSettings.get("regressionUsesClasses", False),
+            nonNegativeWeight     = self._dacSettings.get("nonNegativeWeight", False)
         )
 
         weightsFromRun = self._directory.readSettings()["weightsFromRun"]
@@ -68,21 +80,15 @@ class Trainer:
             self._model.load_weights(self._directory.weights)
         self._startedFrom = "init" if weightsFromRun is None else f"run{weightsFromRun}"
 
-        self._model.compile(
-            optimizer = tf_keras.optimizers.Adam(
-                learning_rate = self._hyperparameterSettings["learningRate"]
-            ),
-            loss      = tf_keras.losses.SparseCategoricalCrossentropy(),
-            metrics   = ["accuracy"]
+        self._model.compileMultiTask(
+            optimizer = tf_keras.optimizers.Adam(learning_rate = self._hyperparameterSettings["learningRate"]),
+            weightLossWeight = self._hyperparameterSettings.get("weightLossWeight", 1.0),
+            huberDelta      = self._hyperparameterSettings.get("huberDelta", 1.0)
         )
 
-        (xTrain, yTrain), (xTest, yTest) = tensorflow.keras.datasets.fashion_mnist.load_data()
-        validationSize = int(len(xTrain) * hyperparameterSettings["validationFraction"])
-
-        self._trainData        = (xTrain[validationSize:], yTrain[validationSize:])
-        self._valData          = (xTrain[:validationSize], yTrain[:validationSize])
-        self._testData         = (xTest, yTest)
-
+        self._trainData        = trainDataset
+        self._valData          = validationDataset
+        self._testData         = testDataset
         self._epochs           = self._hyperparameterSettings["epochs"]
         self._batchSize        = self._hyperparameterSettings["batchSize"]
         
@@ -133,11 +139,11 @@ class Trainer:
         startTime = time.perf_counter()
         history = self._model.fit(
             self._prepData(
-                *self._trainData,
+                self._trainData,
                 training = True
             ),
             validation_data = self._prepData(
-                *self._valData,
+                self._valData,
                 training = False
             ),
             epochs          = self._epochs,
@@ -145,12 +151,13 @@ class Trainer:
             verbose         = 2
         )
 
-        testLoss, testAccuracy = self._model.evaluate(
+        testResults = self._model.evaluate(
             self._prepData(
-                *self._testData,
+                self._testData,
                 training = False
             ),
-            verbose = 0
+            verbose     = 0,
+            return_dict = True
         )
 
         if save:
@@ -159,8 +166,7 @@ class Trainer:
         if log:
             self._log({
                 "event"        : "end",
-                "testLoss"     : float(testLoss),
-                "testAcc"      : float(testAccuracy),
+                "test"         : {name : float(value) for name, value in testResults.items()},
                 "totalSec"     : round(time.perf_counter() - startTime, 2),
                 "savedWeights" : save
             })
@@ -175,11 +181,22 @@ class Trainer:
         self._model.save_weights(self._directory.weights)
         self._directory.markSaved(self._runID)
 
-    def _prepData(self, x, y, training:bool):
-        dataset = tensorflow.data.Dataset.from_tensor_slices((x, y))          # was Datxaset
+    def _prepData(self, dataset:tensorflow.data.Dataset, training:bool):
+        dataset = dataset.map(
+            lambda x, terrain, weight : (x, {
+                "predictedClasses" : terrain,
+                "predictedWeight"  : (tensorflow.cast(weight, tensorflow.float32) - self._weightOffset) / self._weightScale
+            }),
+            num_parallel_calls = tensorflow.data.AUTOTUNE
+        )
         if training:
+            size = int(dataset.cardinality())
+            if size < 0:
+                raise ValueError(
+                    "! ERROR: the training dataset must have a known size to be shuffled"
+                )
             dataset = dataset.shuffle(                                         # was "dataset. dataset.shuffle"
-                len(x),
+                size,
                 seed                     = _SEED,
                 reshuffle_each_iteration = True
             )
@@ -189,4 +206,11 @@ class Trainer:
             dataset = dataset.map(self._augment, num_parallel_calls = tensorflow.data.AUTOTUNE)
         return dataset.prefetch(tensorflow.data.AUTOTUNE)
 
-
+def getWeightStatistics(dataset:tensorflow.data.Dataset) -> dict:
+    weights = numpy.concatenate(list(
+        dataset.map(lambda x, terrain, weight : weight).batch(4096).as_numpy_iterator()
+    ))
+    return {
+        "mean" : float(weights.mean()),
+        "std"  : float(weights.std())
+    }

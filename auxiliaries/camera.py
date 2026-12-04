@@ -5,6 +5,7 @@
     with Camera() as cam:
         img = cam.getFrame()          # (240, 320) uint8 numpy array
         t = cam.lastTimestampUs       # board clock when that frame was captured
+        sent, boardUs, received = cam.ping()   # relate the board clock to time.monotonic()
 
 Needs pyserial and numpy.
 """
@@ -97,6 +98,21 @@ class Camera:
             except (TimeoutError, _DamagedFrame):
                 continue   # the frame was lost or damaged in transit: ask again
         raise TimeoutError(f"no frame from {self.port} after {self.retries} requests")
+
+    def ping(self) -> tuple[float, int, float]:
+        self._discardPending()
+        sent = time.monotonic()
+        self._send("PING")
+        deadline = sent + self.timeout
+        while True:
+            try:
+                ptype, *_, tUs, payload = self._readPacket(deadline)
+            except _DamagedFrame:
+                continue
+            except TimeoutError:
+                raise TimeoutError(f"no reply to 'PING' from {self.port}") from None
+            if ptype == _REPLY and payload.startswith(b"OK PONG"):
+                return sent, tUs, time.monotonic()
 
     def close(self) -> None:
         if self._serial.is_open:

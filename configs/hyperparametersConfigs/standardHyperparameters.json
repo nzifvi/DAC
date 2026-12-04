@@ -2,6 +2,8 @@
     "epochs" : 20,
     "batchSize" : 128,
     "learningRate" : 0.0001,
+    "weightLossWeight" : 1.0,
+    "huberDelta" : 1.0,
     "validationFraction" : 0.1,
     "augmentationPipeline" : {
         "flip"        : "horizontal",
